@@ -39,7 +39,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 load_dotenv(
-    "/Users/narjes/Documents/Coding/VSCode/PostDoc/1_Mobile_reviews/Data/Scripts/tokens.env"
+    ""
 )
 import requests
 import numpy as np
@@ -75,7 +75,8 @@ LABELS = [
     "INCOMPLETE_DESIGN",
     "UNVERIFIABLE",
 ]
-CSV_FILE = "/Users/narjes/Documents/Coding/VSCode/Research/MSR_challenge_Skills_bundles/specs_noor/kiro_last_commit_per_feature_D.csv"
+CSV_FILE = (Path(__file__).resolve().parent.parent / "RQ1_specification_evolution"
+            / "csv_filtered" / "kiro_last_commit_per_feature.csv")
 DEFAULT_OUTPUT = "RQ2_semantic_alignment_results_ALL.json"
 
 df = pd.read_csv(CSV_FILE)
