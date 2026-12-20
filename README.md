@@ -147,12 +147,12 @@ The provided results were obtained by running it on the latest commit of each fe
 
 The script iterates over the 952 features of
 `RQ1_specification_evolution/csv_filtered/kiro_last_commit_per_feature.csv` (`CSV_FILE`, top of the script).
-Before running, set your OpenAI API key in the `Postdoc_API_KEY` environment variable
+Before running, set your OpenAI API key in the `api_key` environment variable
 (or give `load_dotenv(...)` the path of a `.env` file that defines it).
 
 ```bash
 cd RQ3_semantic_alignment
-export Postdoc_API_KEY=<your OpenAI key>
+export api_key=<your OpenAI key>
 python 2_Alignment.py                    # options: --top-k 5 --model gpt-4.1-mini --no-embeddings --limit N
 ```
 

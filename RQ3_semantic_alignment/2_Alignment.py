@@ -12,7 +12,7 @@ For each X.X condition in bugfix.md:
   6. Save evidence, rankings, explanations, and labels in JSON.
 
 Required environment variable:
-  OPENAI_API_KEY
+  api_key           your OpenAI API key
 
 Optional environment variables:
   OPENAI_MODEL       default: gpt-4.1-mini
@@ -749,10 +749,10 @@ for _, row in df.iterrows():
 
         args = parser.parse_args()
 
-        api_key = os.getenv("Postdoc_API_KEY")
+        api_key = os.getenv("api_key")
         if not api_key:
             raise RuntimeError(
-                "OPENAI_API_KEY is not set. Set it as an environment "
+                "api_key is not set. Set it as an environment "
                 "variable before running this script."
             )
 
