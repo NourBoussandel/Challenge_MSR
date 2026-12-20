@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+
+# Secrets (GitHub token, API keys)
+.env
+
+# SpecMine input data (downloaded separately, see README)
+data/
+
+# Resume files of fetch_all_pairs_commits.py
+RQ1_specification_evolution/csv_filtered/kiro_pairs_commits_progress.csv
+RQ1_specification_evolution/csv_filtered/_commit_files_cache.json

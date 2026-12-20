@@ -1,14 +1,14 @@
-"""Timeline figure: feature adoption and spec-file patterns per month (2026).
+"""Figure 1 (RQ1): cumulative share of bug-fixing features and monthly frequency
+of specification-file patterns (2026).
 
-Rebuilt from csv_filtered/kiro_commits_feature_VF.csv, with the colours of the
-paper's pgfplots figures (xcolor mixes with white: c!p = p% c + (100-p)% white).
+Input : csv_filtered/kiro_commits_feature_VF.csv  (split_commits_by_feature.py)
+Output: results/fig_rq1_timeline.png / .pdf
 
   line : cumulative % of features, by month of their first commit
   bars : % of all features with at least one commit of each spec-file pattern
          in the month (distinct features per month and pattern)
 
-Output (in the specmine folder, next to the original figure):
-  kiro_rq1_timeline_vf_paper_colors.png / .pdf
+    python make_timeline_figure.py
 """
 from pathlib import Path
 

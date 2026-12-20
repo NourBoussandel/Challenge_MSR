@@ -67,6 +67,19 @@ TECH = re.compile(
 WORD = re.compile(r"[^\W\d_]+", re.U)
 
 
+# Han ideographs, hiragana, katakana (full and half width)
+CJK_NAME = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]")
+
+
+def is_cjk_name(name: object) -> bool:
+    """True when an author name is written in Chinese or Japanese characters.
+
+    Only this flag is stored (author_name_cjk): author names and emails are
+    not kept in the replication package.
+    """
+    return isinstance(name, str) and bool(CJK_NAME.search(name))
+
+
 def feature_language(feature: str) -> str:
     """Language of a feature folder name such as "fix-login-redirect".
 

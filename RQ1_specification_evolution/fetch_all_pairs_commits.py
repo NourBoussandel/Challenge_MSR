@@ -1,7 +1,16 @@
-"""Fetch commits for every (repo_name, feature) pair in kiro_pairs_bugfix_tasks_design.csv.
+"""Step 2 (RQ1): collect the commits of every bug-fixing feature with the GitHub REST API.
 
-Output: one row per commit, with touched file names in a single column.
-Supports resume and optional GITHUB_TOKEN / GH_TOKEN for higher rate limits.
+Input : csv_filtered/kiro_pairs_bugfix_tasks_design.csv  (select_bugfix_features.py)
+Output: csv_filtered/kiro_pairs_commits.csv
+        one row per (commit, feature): commits of the default branch that modify
+        .kiro/specs/<feature>/, with the modified files in a single column.
+        Author names and emails are not stored, only author_name_cjk (used by
+        the language filter of split_commits_by_feature.py).
+
+The run can be stopped and resumed. A GitHub token is required (GITHUB_TOKEN or
+GH_TOKEN, in the environment or in csv_filtered/.env, see .env.example).
+
+    python fetch_all_pairs_commits.py
 """
 
 from __future__ import annotations
@@ -15,6 +24,8 @@ import urllib.request
 from pathlib import Path
 
 import pandas as pd
+
+from commit_language import is_cjk_name
 
 ROOT = Path(__file__).resolve().parent
 PAIRS_CSV = ROOT / "csv_filtered" / "kiro_pairs_bugfix_tasks_design.csv"
@@ -162,6 +173,8 @@ def main() -> None:
             continue
 
         feature_dir = f".kiro/specs/{feature}"
+        base = {"repo_name": repo, "feature": feature, "feature_dir": feature_dir,
+                "html_url": pair["html_url"], "git_url": pair["git_url"]}
         print(f"[{i + 1}/{len(pairs)}] {repo} :: {feature}")
 
         try:
@@ -175,27 +188,13 @@ def main() -> None:
 
         if not commits:
             # Keep an explicit marker row so resume knows this pair was attempted.
-            rows.append(
-                {
-                    "repo_name": repo,
-                    "feature": feature,
-                    "feature_dir": feature_dir,
-                    "commit_sha": "",
-                    "authored_at": "",
-                    "author_name": "",
-                    "author_email": "",
-                    "message": "",
-                    "files_touched": "",
-                    "n_files": 0,
-                    "status": "no_commits_or_error",
-                }
-            )
+            rows.append({**base, "commit_sha": "", "authored_at": "", "author_name_cjk": False,
+                         "message": "", "files_touched": "", "n_files": 0, "n_spec_files": 0,
+                         "status": "no_commits_or_error"})
         else:
             for commit in commits:
                 sha = commit["sha"]
                 authored_at = commit["commit"]["author"]["date"]
-                author_name = commit["commit"]["author"]["name"]
-                author_email = commit["commit"]["author"].get("email", "")
                 message = (commit["commit"].get("message") or "").split("\n", 1)[0]
                 try:
                     file_names = files_for_commit(repo, sha, cache)
@@ -205,21 +204,14 @@ def main() -> None:
                     status = f"files_error:{type(exc).__name__}"
                     print(f"  files error on {sha[:12]}: {exc}")
 
-                rows.append(
-                    {
-                        "repo_name": repo,
-                        "feature": feature,
-                        "feature_dir": feature_dir,
-                        "commit_sha": sha,
-                        "authored_at": authored_at,
-                        "author_name": author_name,
-                        "author_email": author_email,
-                        "message": message,
-                        "files_touched": "; ".join(file_names),
-                        "n_files": len(file_names),
-                        "status": status,
-                    }
-                )
+                rows.append({
+                    **base, "commit_sha": sha, "authored_at": authored_at,
+                    "author_name_cjk": is_cjk_name(commit["commit"]["author"].get("name")),
+                    "message": message, "files_touched": "; ".join(file_names),
+                    "n_files": len(file_names),
+                    # recomputed by fix_pairs_commits.py
+                    "n_spec_files": sum(f.startswith(feature_dir + "/") for f in file_names),
+                    "status": status})
 
         done_keys.add(key)
         progress_rows.append({"repo_name": repo, "feature": feature})
@@ -234,7 +226,7 @@ def main() -> None:
 
     save_cache(cache)
     out = pd.DataFrame(rows)
-    # Drop placeholder empty rows for final clean export? Keep them for transparency.
+    # pairs without commits keep a marker row (status no_commits_or_error)
     out.to_csv(OUT_CSV, index=False)
     print(f"done rows={len(out)} unique_commits={out['commit_sha'].replace('', pd.NA).nunique()}")
     print(f"wrote {OUT_CSV}")

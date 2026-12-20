@@ -30,20 +30,18 @@ A Kiro bug-fixing feature is a folder `.kiro/specs/<feature>/` holding three art
 
 ```
 .
-├── Kiro_Table.ipynb                     # Exploratory analysis of the SpecMine kiro_files table
 ├── RQ1_specification_evolution/
 │   ├── select_bugfix_features.py        # Step 1: features holding bugfix.md + design.md + tasks.md
-│   ├── fetch_all_pairs_commits.py       # Step 2: commits touching each feature folder (GitHub API)
+│   ├── fetch_all_pairs_commits.py       # Step 2: commits modifying each feature folder (GitHub API)
 │   ├── fix_pairs_commits.py             # Step 2: umbrella folders, fork duplicates, bulk/merge flags
-│   ├── split_commits_by_feature.py      # Step 2-3: one row per (commit, feature), filtering, file classes
-│   ├── fetch_commit_details.py          # Full GitHub record of each commit (dates, file status)
-│   ├── classify_bugfix_nature.py        # File classification rules (prod/test/build/config/docs/other)
-│   ├── commit_language.py               # Rule-based English detection (commit messages, feature names)
+│   ├── fetch_commit_details.py          # Step 2: complete file lists and dates of each commit (GitHub API)
+│   ├── split_commits_by_feature.py      # Steps 2-3: filters, one row per (commit, feature), file classes
 │   ├── make_rq1_statistics.py           # Spec-file modification counts + Table II
 │   ├── make_timeline_figure.py          # Figure 1
 │   ├── last_commit_per_feature.py       # Latest commit of each feature (input of RQ2/RQ3)
-│   ├── drop_spec_deletions.py           # Drops features whose latest commit deletes their spec files
-│   ├── csv_filtered/                    # Intermediate datasets (see below)
+│   ├── file_classes.py                  # Module: file classification rules (Table I)
+│   ├── commit_language.py               # Module: rule-based English detection (messages, feature names)
+│   ├── csv_filtered/                    # Datasets (see below)
 │   └── results/                         # RQ1 outputs (Table II, Figure 1)
 ├── RQ2_explicit_traceability/
 │   ├── 1_Build_Profiles.py              # Requirement extraction + explicit trace links
@@ -60,8 +58,7 @@ A Kiro bug-fixing feature is a folder `.kiro/specs/<feature>/` holding three art
 |------|---------|
 | `kiro_pairs_bugfix_tasks_design.csv` | (repository, feature) pairs holding `bugfix.md`, `design.md` and `tasks.md` |
 | `kiro_pairs_commits.csv` | Raw commits collected for each pair |
-| `kiro_pairs_commits_clean.csv`, `kiro_pairs_clean.csv` | Commits and pairs after correction and flagging |
-| `kiro_pairs_commits_by_feature.csv` | One row per (commit, feature), files split by feature |
+| `kiro_pairs_commits_clean.csv` | Commits after correction (umbrella folders) and flagging (forks, bulk, merges) |
 | **`kiro_commits_feature_VF.csv`** | **Final RQ1 dataset**: 1,547 commit-feature records, 1,302 commits, 989 features, 468 repositories |
 | `github_commit_details.jsonl` | Cache of the GitHub commit API responses, reduced to SHA, dates, parents and files (no names or emails); lets the offline steps run without API calls |
 | `kiro_last_commit_per_feature.csv` | Latest commit of each feature, without the 37 features whose latest commit deletes or moves their specification files: 952 features, 449 repositories (input of RQ2 and RQ3) |
@@ -93,23 +90,28 @@ To reproduce the statistics and the figure from the final dataset:
 
 ```bash
 cd RQ1_specification_evolution
-python make_rq1_statistics.py     # -> results/rq1_spec_files_commits.csv, results/rq1_files_per_commit.csv (Table II)
-python make_timeline_figure.py    # -> results/fig_rq1_timeline.png (Figure 1)
+python make_rq1_statistics.py     # -> results/rq1_spec_files_commits.csv, results/rq1_files_per_commit.csv/.tex (Table II)
+python make_timeline_figure.py    # -> results/fig_rq1_timeline.png/.pdf (Figure 1)
 ```
 
-To rebuild the dataset from SpecMine (steps 2 and the commit details call the GitHub REST API):
+To rebuild the whole dataset from SpecMine, run the scripts in this order. Each one reads the output of the
+previous ones; the two `fetch_*` scripts call the GitHub REST API (they can be stopped and resumed) and can be
+skipped, since their outputs are provided:
 
 ```bash
 cd RQ1_specification_evolution
-python select_bugfix_features.py      # Step 1: bug-fixing feature identification
-python fetch_all_pairs_commits.py     # Step 2: commit collection (resumable)
-python fix_pairs_commits.py           # Step 2: cleaning (umbrella folders, forks, bulk commits)
-python split_commits_by_feature.py    # Steps 2-3: per-feature split, filters, file classification
-python fetch_commit_details.py        # commit dates and file statuses (cached in github_commit_details.jsonl)
-python last_commit_per_feature.py     # latest commit per feature
-python drop_spec_deletions.py         # drops features whose latest commit deletes their spec files
-                                      # (the provided kiro_last_commit_per_feature.csv is this filtered version)
+python select_bugfix_features.py      # Step 1 -> kiro_pairs_bugfix_tasks_design.csv
+python fetch_all_pairs_commits.py     # Step 2 -> kiro_pairs_commits.csv               (GitHub API)
+python fix_pairs_commits.py           # Step 2 -> kiro_pairs_commits_clean.csv
+python fetch_commit_details.py        # Step 2 -> github_commit_details.jsonl          (GitHub API)
+python split_commits_by_feature.py    # Steps 2-3 -> kiro_commits_feature_VF.csv
+python make_rq1_statistics.py         # -> results/ (Table II)
+python make_timeline_figure.py        # -> results/ (Figure 1)
+python last_commit_per_feature.py     # -> kiro_last_commit_per_feature.csv (input of RQ2/RQ3)
 ```
+
+Run offline from the provided files, `fix_pairs_commits.py`, `split_commits_by_feature.py` and
+`last_commit_per_feature.py` regenerate the provided datasets identically.
 
 The filters applied in `split_commits_by_feature.py` follow the paper: non-English commit messages and
 feature names, fork duplicates, archived features (`archive/`, `_completed/`, `done-*`), archiving commits

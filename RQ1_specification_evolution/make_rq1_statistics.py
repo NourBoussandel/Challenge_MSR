@@ -1,4 +1,4 @@
-"""RQ1 statistics from the final commit dataset.
+"""RQ1 statistics: specification files modified per commit, and Table II.
 
 Input : csv_filtered/kiro_commits_feature_VF.csv   (split_commits_by_feature.py)
 Output: results/rq1_spec_files_commits.csv  commits and features modifying each spec file

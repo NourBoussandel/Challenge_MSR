@@ -1,12 +1,11 @@
-"""Fix the attribution of commits to (repo, feature) pairs, offline.
+"""Step 2 (RQ1): clean the commits collected for each (repository, feature) pair, offline.
 
 Input : csv_filtered/kiro_pairs_commits.csv   (fetch_all_pairs_commits.py)
-        ../data/kiro_files.csv
+        ../data/kiro_files.csv                (SpecMine v1.0, table kiro_files)
 Output: csv_filtered/kiro_pairs_commits_clean.csv  one row per commit x corrected pair, with flags
-        csv_filtered/kiro_pairs_clean.csv          one row per corrected pair
 
-Nothing is deleted: problems are corrected (step 1) or flagged (steps 2-5),
-so that each analysis picks its own filter and each exclusion can be counted.
+Nothing is deleted here: problems are corrected (step 1) or flagged (steps 2-6);
+the filters are applied in split_commits_by_feature.py.
 
 1. Umbrella folders. SpecMine takes the first folder under .kiro/specs/ as the
    feature. Some repos nest specs one level deeper (.kiro/specs/Common/<x>/),
@@ -16,9 +15,8 @@ so that each analysis picks its own filter and each exclusion can be counted.
    and each commit is re-attributed to the sub-features it touches, using
    files_touched. No GitHub call is needed: the commits of the parent folder
    include those of all its sub-folders.
-2. n_features_in_commit: how many corrected features of the same repo a
-   commit is attributed to. Code changed by a commit shared by several
-   features cannot be assigned to one of them.
+2. n_features_in_commit: how many bug-fixing features of the same repo a
+   commit is attributed to.
 3. is_bulk (>= 100 files) and is_truncated (>= 300 files: GitHub's commit
    endpoint returns at most 300 files, so the list is incomplete).
 4. is_fork_duplicate: the same SHA appears in several repositories. The copy
@@ -27,14 +25,11 @@ so that each analysis picks its own filter and each exclusion can be counted.
 5. touches_feature_dir (the file list contains a file under feature_dir) and
    is_merge (merge commit message).
 6. n_spec_folders_in_commit: how many spec folders, of ANY kind (bug-fix or
-   not), the commit touches, read from the paths in files_touched. Step 2 only
-   sees the bug-fix pairs that were queried; this one also sees regular
-   (requirements-based) features. A folder is the first level under
-   .kiro/specs/, or, inside an umbrella folder, the folder holding the file.
-   is_single_feature is true when that count is 1 and the folder is the row's
-   own feature. The single-feature commits that are also not bulk, not fork
-   duplicates and not merges are written to a separate file: in them,
-   files_touched belongs to one feature only.
+   not), the commit touches, read from the paths in files_touched. A folder is
+   the first level under .kiro/specs/, or, inside an umbrella folder, the
+   folder holding the file.
+
+    python fix_pairs_commits.py
 """
 
 from __future__ import annotations
@@ -45,15 +40,10 @@ from pathlib import Path
 
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from classify_bugfix_nature import CATEGORIES, classify_file  # noqa: E402
-
 ROOT = Path(__file__).resolve().parent
 COMMITS_CSV = ROOT / "csv_filtered" / "kiro_pairs_commits.csv"
 KIRO_FILES_CSV = ROOT.parent / "data" / "kiro_files.csv"
 OUT_COMMITS = ROOT / "csv_filtered" / "kiro_pairs_commits_clean.csv"
-OUT_PAIRS = ROOT / "csv_filtered" / "kiro_pairs_clean.csv"
-OUT_SINGLE = ROOT / "csv_filtered" / "kiro_pairs_commits_single_feature.csv"
 
 SPECS_ROOT = ".kiro/specs/"
 REQUIRED = {"bugfix.md", "design.md", "tasks.md"}
@@ -176,36 +166,17 @@ def main() -> None:
     folders = [spec_folders(r, split_files(ft), umbrellas) if st == "ok" else set()
                for r, ft, st in zip(fixed["repo_name"], fixed["files_touched"], fixed["status"])]
     fixed["n_spec_folders_in_commit"] = [len(f) for f in folders]
-    fixed["is_single_feature"] = [st == "ok" and fs == {feat}
-                                  for st, fs, feat in zip(fixed["status"], folders, fixed["feature"])]
 
     fixed = fixed.sort_values(["repo_name", "feature", "authored_at"], na_position="last")
     fixed = fixed.reset_index(drop=True)
     fixed.to_csv(OUT_COMMITS, index=False)
     ok = fixed["status"] == "ok"
 
-    # ---------------------------------------------------------------- pairs
     okf = fixed[ok]
-    pair_tbl = okf.groupby(["repo_name", "feature"]).agg(
-        original_feature=("original_feature", "first"),
-        is_umbrella_subfeature=("is_umbrella_subfeature", "first"),
-        n_commits=("commit_sha", "nunique"),
-        n_commits_clean=("commit_sha", lambda s: s[
-            ~okf.loc[s.index, "is_bulk"] & ~okf.loc[s.index, "is_fork_duplicate"]
-            & ~okf.loc[s.index, "is_merge"]].nunique()),
-        n_commits_single_feature=("commit_sha", lambda s: s[
-            (okf.loc[s.index, "n_features_in_commit"] == 1) & ~okf.loc[s.index, "is_bulk"]
-            & ~okf.loc[s.index, "is_fork_duplicate"] & ~okf.loc[s.index, "is_merge"]].nunique()),
-    ).reset_index()
-    no_commit = fixed.loc[~ok, ["repo_name", "feature"]].assign(
-        original_feature=lambda d: d["feature"], is_umbrella_subfeature=False,
-        n_commits=0, n_commits_clean=0, n_commits_single_feature=0)
-    pair_tbl = pd.concat([pair_tbl, no_commit], ignore_index=True)
-    pair_tbl.to_csv(OUT_PAIRS, index=False)
 
     # ---------------------------------------------------------------- report
     n_sub_total = len(subfeatures)
-    n_sub_with = pair_tbl["is_umbrella_subfeature"].sum()
+    n_sub_with = okf.loc[okf["is_umbrella_subfeature"], ["repo_name", "feature"]].drop_duplicates().shape[0]
     print("Step 1 - umbrella folders")
     print(f"  umbrella pairs: {len(umbrella_keys)} in {umbrella_keys['repo_name'].nunique()} repos, "
           f"{int(umbrella['status'].eq('ok').sum())} commit records")
@@ -234,35 +205,7 @@ def main() -> None:
         ("repos with commits", before["repo_name"].nunique(), okf["repo_name"].nunique()),
     ]:
         print(f"  {label:<34}{b:>8,}{a:>8,}")
-    clean = okf[~okf["is_bulk"] & ~okf["is_fork_duplicate"] & ~okf["is_merge"]]
-    single = clean[clean["n_features_in_commit"] == 1]
-    print(f"\n  clean records (no bulk / fork dup / merge): {len(clean):,} "
-          f"-> {clean.groupby(['repo_name', 'feature']).ngroups:,} pairs")
-    print(f"  ... and single-feature commits only:     {len(single):,} "
-          f"-> {single.groupby(['repo_name', 'feature']).ngroups:,} pairs")
-    print(f"\n  single spec folder (step 6): {int(okf['is_single_feature'].sum()):,} records "
-          f"(step 2 alone said {int((okf['n_features_in_commit'] == 1).sum()):,})")
-
-    final = clean[clean["is_single_feature"]].copy()
-    # files touched by the commit in each class (same rules as classify_bugfix_nature.py)
-    per_class = [pd.Series([classify_file(f) for f in split_files(ft)], dtype=object).value_counts()
-                 for ft in final["files_touched"]]
-    for cat in CATEGORIES:
-        final[f"n_{cat}_files"] = [int(vc.get(cat, 0)) for vc in per_class]
-    final["specs_files_touched"] = [
-        "; ".join(f for f in split_files(ft) if classify_file(f) == "specs")
-        for ft in final["files_touched"]]
-    single_cols = [
-        "repo_name", "feature", "feature_dir", "html_url", "git_url", "commit_sha",
-        "authored_at", "author_name_cjk", "message", "files_touched",
-        "n_files", "status", "repo_id", "n_features_in_commit",
-    ] + [f"n_{cat}_files" for cat in CATEGORIES] + ["specs_files_touched"]
-    final[single_cols].to_csv(OUT_SINGLE, index=False)
-    print(f"\nSingle-feature dataset ({OUT_SINGLE.name}): clean AND single spec folder")
-    print(f"  commit records {len(final):,} | distinct SHAs {final['commit_sha'].nunique():,} | "
-          f"pairs {final.groupby(['repo_name', 'feature']).ngroups:,} | "
-          f"repos {final['repo_name'].nunique():,}")
-    print(f"\nWritten: {OUT_COMMITS.name}, {OUT_PAIRS.name}, {OUT_SINGLE.name}")
+    print(f"\nWritten: {OUT_COMMITS.name}")
 
 
 if __name__ == "__main__":

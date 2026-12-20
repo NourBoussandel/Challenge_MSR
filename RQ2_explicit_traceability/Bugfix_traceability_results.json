@@ -1,6 +1,6 @@
 {
     "metadata": {
-        "input_csv": "kiro_last_commit_per_feature_D.csv",
+        "input_csv": "kiro_last_commit_per_feature.csv",
         "generated_at": "2026-12-20T19:42:33.989874+00:00",
         "analysis_type": "explicit_traceability",
         "features_in_csv": 952,

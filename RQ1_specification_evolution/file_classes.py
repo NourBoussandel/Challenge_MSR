@@ -1,44 +1,20 @@
-"""Classify the nature of bug fixes from the files touched by their commits.
+"""File classes of RQ1 (Table I of the paper).
 
-Input : csv_filtered/kiro_pairs_commits_single_feature.csv  (fix_pairs_commits.py: clean,
-        single-feature commits; one row per commit x (repo, feature) pair)
-Output:
-  csv_filtered/kiro_commit_files_classified.csv  one row per touched file, with its category
-  csv_filtered/kiro_pairs_bugfix_nature.csv      one row per (repo, feature) pair, with its nature
-  Summary tables printed to stdout.
+classify_file(path) puts each file modified by a commit into one category:
+prod, test, build, config, docs, specs (any .md file under .kiro/) or other
+(assets, binaries, generated files, non-.md files under .kiro/, unknown types),
+from its path, name and extension. Rules are applied in this order: other
+(generated folders, assets), build, test, docs, config, prod.
 
-Every touched file gets one category: prod, test, build, config, docs, specs
-(any .md file under .kiro/) or other (everything else: assets, generated files,
-non-.md files under .kiro/, unknown types).
-Each pair then gets a single nature label, derived from the implementation
-categories (prod, test, build, config, docs) its non-bulk commits touch
-(see pair_nature).
-
-Commits that touch at least BULK_THRESHOLD files (initial imports, merges,
-mass reformatting) are left out of the pair-level analysis, because they say
-nothing about the fix itself. GitHub's commit API also truncates the file list
-at 300 files, so those commits are incomplete anyway.
+Used by fix_pairs_commits.py and split_commits_by_feature.py.
 """
 
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import PurePosixPath
 
-import pandas as pd
-
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent
-COMMITS_CSV = ROOT / "csv_filtered" / "kiro_pairs_commits_single_feature.csv"
-FILES_OUT = ROOT / "csv_filtered" / "kiro_commit_files_classified.csv"
-PAIRS_OUT = ROOT / "csv_filtered" / "kiro_pairs_bugfix_nature.csv"
-
-BULK_THRESHOLD = 100  # a commit touching >= this many files is a bulk commit
-
 CATEGORIES = ["prod", "test", "build", "config", "docs", "specs", "other"]
-IMPL_CATEGORIES = ["prod", "test", "build", "config", "docs"]
 
 # --------------------------------------------------------------------------- rules
 
@@ -145,97 +121,3 @@ def classify_file(path: str) -> str:
     if ext in SOURCE_EXT:
         return "prod"
     return "other"
-
-
-def pair_nature(cats: set[str]) -> str:
-    """Single nature label for a (repo, feature) pair from the categories it touched."""
-    impl = cats & set(IMPL_CATEGORIES)
-    if not impl:
-        return "other only" if "other" in cats else "specs only"
-    if "prod" in impl:
-        return "prod + test" if "test" in impl else "prod only"
-    if len(impl) == 1:
-        return f"{next(iter(impl))} only"
-    return "mixed non-prod (" + " + ".join(sorted(impl)) + ")"
-
-
-def nature_group(nature: str) -> str:
-    """Coarser label for the paper table: folds the mixed non-source variants together."""
-    return "mixed non-prod" if nature.startswith("mixed non-prod") else nature
-
-
-# --------------------------------------------------------------------------- main
-
-def pct(s: pd.Series, total: int) -> pd.DataFrame:
-    return pd.DataFrame({"n": s, "pct": (s / total * 100).round(1)})
-
-
-def main() -> None:
-    commits = pd.read_csv(COMMITS_CSV)
-    commits = commits[commits["status"] == "ok"].copy()
-    commits["bulk"] = commits["n_files"] >= BULK_THRESHOLD
-
-    files = commits[["repo_name", "feature", "commit_sha", "bulk", "files_touched"]].copy()
-    files["file"] = files.pop("files_touched").fillna("").str.split("; ")
-    files = files.explode("file")
-    files = files[files["file"].str.len() > 0]
-    files["category"] = files["file"].map(classify_file)
-    files.to_csv(FILES_OUT, index=False)
-
-    # Pair level: categories touched by the pair's non-bulk commits
-    focus = files[~files["bulk"]]
-    counts = (focus.groupby(["repo_name", "feature", "category"]).size()
-              .unstack(fill_value=0).reindex(columns=CATEGORIES, fill_value=0))
-
-    pairs = commits.groupby(["repo_name", "feature"]).agg(
-        n_commits=("commit_sha", "nunique"), n_bulk_commits=("bulk", "sum"))
-    pairs = pairs.join(counts.add_prefix("files_"), how="left").fillna(0)
-    file_cols = [f"files_{c}" for c in CATEGORIES]
-    pairs[file_cols] = pairs[file_cols].astype(int)
-    pairs["categories"] = pairs[file_cols].gt(0).apply(
-        lambda r: {c for c, v in zip(CATEGORIES, r) if v}, axis=1)
-    only_bulk = pairs["n_commits"] == pairs["n_bulk_commits"]
-    pairs["nature"] = pairs["categories"].map(pair_nature)
-    pairs.loc[only_bulk, "nature"] = "only bulk commits (excluded)"
-    pairs["nature_group"] = pairs["nature"].map(nature_group)
-    # Dominant category: where most of the fix lands, so spec files are left out
-    dom_cols = [f"files_{c}" for c in CATEGORIES if c != "specs"]
-    pairs["dominant_category"] = pairs[dom_cols].idxmax(axis=1).str.removeprefix("files_")
-    pairs.loc[pairs[dom_cols].sum(axis=1) == 0, "dominant_category"] = "none (specs only)"
-    pairs.drop(columns="categories").to_csv(PAIRS_OUT)
-
-    # ------------------------------------------------------------------ report
-    n_all = len(pairs)
-    analysed = pairs[~only_bulk]
-    n = len(analysed)
-    print(f"Commit records: {len(commits):,}  |  bulk commits (>= {BULK_THRESHOLD} files): "
-          f"{commits['bulk'].sum():,}")
-    print(f"Pairs with commits: {n_all:,}  |  only bulk commits: {only_bulk.sum():,}  |  "
-          f"analysed: {n:,}\n")
-
-    print("1) File-level distribution (non-bulk commits)")
-    print(pct(focus["category"].value_counts().reindex(CATEGORIES, fill_value=0), len(focus)), "\n")
-
-    print("2) Share of pairs whose fix touches each category (one pair can count several times)")
-    touched = analysed[file_cols].gt(0).sum().rename(lambda c: c.removeprefix("files_"))
-    print(pct(touched, n), "\n")
-
-    print("3) Nature of the bug fix (one label per pair)")
-    print(pct(analysed["nature_group"].value_counts(), n), "\n")
-    print("   Detail of mixed non-prod:")
-    mixed = analysed.loc[analysed["nature_group"] == "mixed non-prod", "nature"]
-    print(pct(mixed.value_counts(), n), "\n")
-
-    print("3b) Same, counting each repository once (its most frequent nature)")
-    per_repo = analysed.groupby(level="repo_name")["nature_group"].agg(lambda s: s.mode().iloc[0])
-    print(pct(per_repo.value_counts(), len(per_repo)), "\n")
-
-    print("4) Dominant category (most files touched, specs excluded)")
-    print(pct(analysed["dominant_category"].value_counts(), n), "\n")
-
-    print(f"Written: {FILES_OUT.name}, {PAIRS_OUT.name}")
-
-
-if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
-    main()

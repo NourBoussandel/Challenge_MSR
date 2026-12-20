@@ -1,19 +1,27 @@
-"""One row per (commit, feature), with the commit's files split by feature.
+"""Steps 2-3 (RQ1): build the final dataset, one row per (commit, feature).
 
-Input : csv_filtered/kiro_pairs_commits_clean.csv  (fix_pairs_commits.py; umbrella folders split)
-Output: csv_filtered/kiro_pairs_commits_by_feature.csv
+Input : csv_filtered/kiro_pairs_commits_clean.csv  (fix_pairs_commits.py)
+        csv_filtered/github_commit_details.jsonl   (fetch_commit_details.py)
+        ../data/kiro_files.csv                     (SpecMine v1.0, umbrella folders)
+Output: csv_filtered/kiro_commits_feature_VF.csv   (1,547 rows, 1,302 commits,
+                                                    989 features, 468 repositories)
 
-A commit that modifies several bug-fixing features already appears once per
-feature, but its files_touched is the whole commit. Here each row gets:
-  feature_files_touched  files under the row's own feature folder
-  shared_files_touched   files outside .kiro/specs/ (code, tests, build, ...):
-                         they belong to the commit as a whole and cannot be
-                         attributed to one feature when the commit touches several
-  other_specs_files      files under the spec folders of OTHER features
-                         (bug-fixing or not), left out of this feature
-n_spec_folders_in_commit tells whether the shared files are unambiguous (= 1)
-or shared between features (> 1).
-Only commit records with status "ok" are kept; no other filter is applied.
+The complete file lists from fetch_commit_details.py replace the collected
+ones, which stop at 300 files. The files of each commit are then split:
+  spec_files_touched   files under the row's own feature folder, summarised by
+                       spec_files_pattern (B = bugfix.md, T = tasks.md,
+                       D = design.md, O = any other file of the folder)
+  other_files_touched  files outside .kiro/specs/, counted per class of Table I
+                       (file_classes.py): n_prod_files ... n_other_files
+Spec files of other features are left out of the row.
+
+Rows are kept when the commit message and the feature name are in English and
+the author name is not written in Chinese/Japanese characters
+(commit_language.py), and dropped when the commit is a fork duplicate, archives
+or moves specification folders, belongs to a feature stored in an archive folder
+(archive/, _completed/, done-*/...), or has no files returned by GitHub.
+
+    python split_commits_by_feature.py
 """
 
 from __future__ import annotations
@@ -26,14 +34,11 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 IN_CSV = ROOT / "csv_filtered" / "kiro_pairs_commits_clean.csv"
-OUT_CSV = ROOT / "csv_filtered" / "kiro_pairs_commits_by_feature.csv"
 OUT_COMPACT = ROOT / "csv_filtered" / "kiro_commits_feature_VF.csv"
 SPECS_ROOT = ".kiro/specs/"
-# Han ideographs, hiragana, katakana (full and half width)
-CJK_NAME = r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]"
 
 sys.path.insert(0, str(ROOT))
-from classify_bugfix_nature import CATEGORIES, classify_file  # noqa: E402
+from file_classes import classify_file  # noqa: E402
 from commit_language import feature_language, language_of  # noqa: E402
 from fetch_commit_details import add_commit_details, load_file_lists  # noqa: E402
 from fix_pairs_commits import KIRO_FILES_CSV, spec_folders, umbrella_folders  # noqa: E402
@@ -144,17 +149,6 @@ def main() -> None:
     df = df.rename(columns={"n_files": "n_commit_files"})
     df["message_language"] = df["message"].map(language_of)
 
-    cols = [
-        "repo_name", "feature", "feature_dir", "html_url", "git_url", "commit_sha",
-        "authored_at", "author_name_cjk", "message", "message_language",
-        "n_commit_files", "n_spec_folders_in_commit",
-        "feature_files_touched", "n_feature_files",
-        "shared_files_touched", "n_shared_files",
-        "other_specs_files", "n_other_specs_files",
-        "is_bulk", "is_truncated", "is_fork_duplicate", "is_merge",
-        "files_from_api", "no_files_returned", "spec_moved_out",
-    ]
-    df[cols].to_csv(OUT_CSV, index=False)
 
     # Compact view, one row per (commit, feature):
     #   spec_files_touched   files under the row's feature folder (specific to the feature)
@@ -192,10 +186,8 @@ def main() -> None:
     # ... whose author name is not written in Chinese or Japanese characters,
     # and whose feature name is in English
     en_msg = compact["message_language"] == "en"
-    # replication package: author names are replaced by author_name_cjk (True when the
-    # name contains Chinese/Japanese characters), so no personal data is shared
-    cjk_author = (compact["author_name_cjk"].astype(bool) if "author_name_cjk" in compact
-                  else compact["author_name"].fillna("").str.contains(CJK_NAME))
+    # (author_name_cjk, set by fetch_all_pairs_commits.py; names are not stored)
+    cjk_author = compact["author_name_cjk"].astype(bool)
     en_feature = compact["feature"].map(feature_language) == "en"
     # ... and that are not copies of a commit from the repository it was forked or
     # copied from (same SHA in an older repository; fix_pairs_commits.py, step 4)
@@ -220,8 +212,7 @@ def main() -> None:
     print(f"rows dropped as fork duplicates: {int((kept & compact['is_fork_duplicate']).sum())} "
           f"{sorted(compact.loc[kept & compact['is_fork_duplicate'], 'repo_name'].unique())}")
     # commit date and committer from the cache of fetch_commit_details.py
-    out = add_commit_details(english[compact_cols],
-                             columns=["committed_at"])
+    out = add_commit_details(english[compact_cols])
     out = out.sort_values(["repo_name", "feature", "committed_at"])
     out.to_csv(OUT_COMPACT, index=False)
     lang = df.drop_duplicates(["repo_name", "commit_sha"])["message_language"]
@@ -238,7 +229,7 @@ def main() -> None:
     print(f"rows whose commit touches one spec folder: {(~multi).sum():,} | several: {multi.sum():,}")
     total = df["n_feature_files"] + df["n_shared_files"] + df["n_other_specs_files"]
     print(f"own + shared + other specs == n_commit_files on every row: {(total == df['n_commit_files']).all()}")
-    print(f"Written: {OUT_CSV.name}, {OUT_COMPACT.name}")
+    print(f"Written: {OUT_COMPACT.name}")
 
 
 if __name__ == "__main__":
